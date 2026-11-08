@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 import environ #Allows django to read our environment variables.
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 
 env = environ.Env(DEBUG=(bool, False),)
 
@@ -26,6 +27,27 @@ SECRET_KEY = env("SECRET_KEY")
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env("DEBUG")
+
+# Safaricom Daraja (M-Pesa) settings.
+# Deliberately no defaults: payments are core to the app, so a missing value should
+# stop the app at startup rather than let it run with payments silently broken.
+DARAJA_ENV = env("DARAJA_ENV")
+DARAJA_CONSUMER_KEY = env("DARAJA_CONSUMER_KEY")
+DARAJA_CONSUMER_SECRET = env("DARAJA_CONSUMER_SECRET")
+DARAJA_PASSKEY = env("DARAJA_PASSKEY")
+DARAJA_SHORTCODE = env("DARAJA_SHORTCODE")
+DARAJA_CALLBACK_URL = env("DARAJA_CALLBACK_URL")
+
+_DARAJA_BASE_URLS = {
+    "sandbox": "https://sandbox.safaricom.co.ke",
+    "production": "https://api.safaricom.co.ke",
+}
+# A typo such as "prodution" must fail at startup, not silently pick a URL.
+if DARAJA_ENV not in _DARAJA_BASE_URLS:
+    raise ImproperlyConfigured(
+        f"DARAJA_ENV must be one of {list(_DARAJA_BASE_URLS)}, got {DARAJA_ENV!r}"
+    )
+DARAJA_BASE_URL = _DARAJA_BASE_URLS[DARAJA_ENV]
 
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS",default=[])
 
