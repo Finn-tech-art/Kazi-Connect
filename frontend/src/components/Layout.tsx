@@ -12,7 +12,7 @@ import { Sidebar } from './Sidebar'
 import { siteNav } from './siteNav'
 
 // Sign-in and sign-up are kept plain: no footer and no background line art.
-const PLAIN_PAGES = ['/signin', '/signup']
+const PLAIN_PAGES = ['/signin', '/signup', '/reset-password']
 
 const COLLAPSED_KEY = 'kazi.sidebarCollapsed'
 
@@ -34,7 +34,7 @@ function saveCollapsed(collapsed: boolean) {
 }
 
 export function Layout() {
-  const { account, session } = useAuth()
+  const { account, user } = useAuth()
   const location = useLocation()
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -88,7 +88,7 @@ export function Layout() {
             <Link to="/account" className="avatar" title={`${account.full_name} — account settings`}>
               {initials(account.full_name)}
             </Link>
-          ) : !session ? (
+          ) : !user ? (
             <>
               <Link to="/signin" className="btn btn-ghost">Sign in</Link>
               <Link to="/signup" className="btn btn-primary">Join</Link>

@@ -3,16 +3,17 @@ import { Navigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Alert, Button, Checkbox, TextField, useAction } from '../components/ui'
 import { api } from '../lib/api'
+import { loadSignUpDetails } from '../lib/signupDetails'
 import type { Account } from '../lib/types'
 
 /**
- * Finishes registration after Supabase sign-up (US-01):
+ * Finishes registration after the email is confirmed (US-01):
  * 1. create the Kazi Connect account and record consent, 2. verify the phone by SMS code.
  * While SMS codes are switched off (system evolution E-02) the account is active after step 1.
  */
 export default function Welcome() {
-  const { account, session } = useAuth()
-  const intent = session?.user.user_metadata?.intent
+  const { account } = useAuth()
+  const intent = loadSignUpDetails().intent
 
   if (account?.status === 'active') return <Navigate to={intent === 'work' ? '/become-provider' : '/dashboard'} replace />
   return (
@@ -24,10 +25,10 @@ export default function Welcome() {
 }
 
 function ProfileStep() {
-  const { session, setAccount } = useAuth()
-  const metadata = session?.user.user_metadata ?? {}
-  const [fullName, setFullName] = useState<string>(metadata.full_name ?? '')
-  const [phone, setPhone] = useState<string>(metadata.phone ?? '')
+  const { user, setAccount } = useAuth()
+  const [details] = useState(loadSignUpDetails)
+  const [fullName, setFullName] = useState<string>(details.full_name ?? '')
+  const [phone, setPhone] = useState<string>(details.phone ?? '')
   const [acceptTerms, setAcceptTerms] = useState(false)
   const [acceptPrivacy, setAcceptPrivacy] = useState(false)
   const { busy, error, run } = useAction()
@@ -51,7 +52,7 @@ function ProfileStep() {
   return (
     <>
       <h1>Confirm your details</h1>
-      <p className="lead">Signed in as {session?.user.email}. Your email is verified.</p>
+      <p className="lead">Signed in as {user?.email}. Your email is verified.</p>
       <form onSubmit={submit} className="stack card">
         <TextField id="full_name" label="Full name" value={fullName} onChange={(e) => setFullName(e.target.value)} error={error?.fields.full_name} />
         <TextField

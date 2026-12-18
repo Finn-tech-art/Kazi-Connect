@@ -4,24 +4,241 @@ Views call these functions; they raise BusinessRuleError when a rule is broken.
 """
 
 import hashlib
+import logging
 import secrets
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.models import update_last_login
+from django.core.cache import cache
 from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from core.exceptions import BusinessRuleError
 
-from .models import Account, Consent, PhoneVerification, ProviderProfile, StudentVerification, UniversityDomain
+from .models import Account, Consent, EmailCode, PhoneVerification, ProviderProfile, StudentVerification, UniversityDomain
 from .sms import send_sms
+
+logger = logging.getLogger(__name__)
+User = get_user_model()
 
 OTP_LIFETIME = timedelta(minutes=5)  # SR-F-ACC-03
 OTP_MAX_ATTEMPTS = 3
 OTP_MAX_PER_PHONE_PER_HOUR = 5
 STUDENT_LINK_LIFETIME = timedelta(hours=24)  # SR-F-VER-02
+
+EMAIL_CODE_LIFETIME = timedelta(minutes=15)
+EMAIL_CODE_MAX_ATTEMPTS = 5
+EMAIL_CODE_MAX_PER_HOUR = 5
+EMAIL_CODE_RESEND_WAIT = timedelta(seconds=60)
+SIGN_IN_MAX_FAILURES = 5  # SR-F-ACC-06: 5 wrong passwords lock sign-in for 15 minutes
+SIGN_IN_LOCKOUT = timedelta(minutes=15)
+
+
+# --- Sign-up, sign-in and email codes (system evolution E-09) ---------------
+#
+# A Django user is created inactive at sign-up. Entering the emailed code makes it active, and only
+# active users get tokens. `last_login` tells the two kinds of inactive user apart: never signed in
+# means "still confirming the email"; signed in before means staff switched the user off.
+
+
+def _pending_confirmation(user):
+    return not user.is_active and user.last_login is None
+
+
+def issue_tokens(user):
+    """Sign the user in: a short-lived access token and a refresh token for getting the next one."""
+    refresh = RefreshToken.for_user(user)
+    refresh["email"] = user.email  # copied into every access token, so the app can show who is signed in
+    update_last_login(None, user)
+    return {"access": str(refresh.access_token), "refresh": str(refresh)}
+
+
+def _hash_email_code(user, purpose, code):
+    return salted_hmac("kazi.email-code", f"{user.pk}:{purpose}:{code}").hexdigest()
+
+
+_EMAILS = {
+    EmailCode.Purpose.SIGN_UP: (
+        "Your Kazi Connect code",
+        "Your Kazi Connect code is {code}.\n\nEnter it to confirm your email. It expires in 15 minutes.\n\n"
+        "If you didn't create a Kazi Connect account, ignore this email.",
+    ),
+    EmailCode.Purpose.PASSWORD_RESET: (
+        "Reset your Kazi Connect password",
+        "Your Kazi Connect password reset code is {code}.\n\nIt expires in 15 minutes. Never share it.\n\n"
+        "If you didn't ask to reset your password, ignore this email: your password hasn't changed.",
+    ),
+}
+
+
+def _send_email_code(user, purpose):
+    now = timezone.now()
+    recent = EmailCode.objects.filter(user=user, purpose=purpose, created_at__gte=now - timedelta(hours=1))
+    latest = recent.order_by("-created_at").first()
+    if latest and latest.created_at > now - EMAIL_CODE_RESEND_WAIT:
+        raise BusinessRuleError("We just sent you a code. Wait a minute before asking for another.", "code_too_soon")
+    if recent.count() >= EMAIL_CODE_MAX_PER_HOUR:
+        raise BusinessRuleError("Too many codes were sent to this email. Try again in an hour.", "code_rate_limited")
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    EmailCode.objects.create(
+        user=user, purpose=purpose, code_hash=_hash_email_code(user, purpose, code), expires_at=now + EMAIL_CODE_LIFETIME,
+    )
+    subject, body = _EMAILS[purpose]
+    send_mail(subject, body.format(code=code), None, [user.email])
+
+
+def _check_email_code(user, purpose, code):
+    """Use up the newest code. Raises BusinessRuleError if it is wrong, expired or out of attempts.
+
+    As with phone codes, the error is raised after the transaction commits, so the attempt still counts.
+    """
+    error = None
+    with transaction.atomic():
+        email_code = (
+            EmailCode.objects.select_for_update()
+            .filter(user=user, purpose=purpose, used_at__isnull=True)
+            .order_by("-created_at")
+            .first()
+        )
+        if email_code is None or email_code.expires_at <= timezone.now():
+            error = BusinessRuleError("This code has expired. Ask for a new one.", "code_expired")
+        elif email_code.attempts >= EMAIL_CODE_MAX_ATTEMPTS:
+            error = BusinessRuleError("Too many wrong attempts. Ask for a new code.", "code_locked")
+        else:
+            email_code.attempts += 1
+            if constant_time_compare(_hash_email_code(user, purpose, code), email_code.code_hash):
+                email_code.used_at = timezone.now()
+            else:
+                left = EMAIL_CODE_MAX_ATTEMPTS - email_code.attempts
+                message = f"That code is wrong. {left} attempt(s) left." if left else "That code is wrong. Ask for a new code."
+                error = BusinessRuleError(message, "code_wrong")
+            email_code.save(update_fields=["attempts", "used_at"])
+    if error:
+        raise error
+
+
+def _user_by_email(email):
+    return User.objects.filter(username=email).first()
+
+
+@transaction.atomic
+def sign_up(email, password):
+    """Create an inactive user and email them a code (SR-F-ACC-01, 02).
+
+    Signing up again with an address that was never confirmed replaces the password and sends a new
+    code: whoever can read the inbox is the owner, and nobody has signed in to it yet.
+    """
+    user = User.objects.select_for_update().filter(username=email).first()
+    if user is not None and not _pending_confirmation(user):
+        raise BusinessRuleError("An account with this email already exists. Sign in instead.", "email_taken")
+    if user is None:
+        user = User(username=email, email=email, is_active=False)
+    user.set_password(password)
+    user.save()
+    _send_email_code(user, EmailCode.Purpose.SIGN_UP)  # if sending fails, the whole sign-up is rolled back
+    return user
+
+
+def resend_sign_up_code(email):
+    """Send a new sign-up code. Says nothing about whether the address is registered."""
+    user = _user_by_email(email)
+    if user is not None and _pending_confirmation(user):
+        _send_email_code(user, EmailCode.Purpose.SIGN_UP)
+
+
+def confirm_email(email, code):
+    """The right code activates the user and signs them in."""
+    user = _user_by_email(email)
+    if user is None or not _pending_confirmation(user):
+        raise BusinessRuleError("That code is wrong or has expired.", "code_wrong")
+    _check_email_code(user, EmailCode.Purpose.SIGN_UP, code)
+    user.is_active = True
+    user.save(update_fields=["is_active"])
+    return issue_tokens(user)
+
+
+def _failures_key(email):
+    return f"sign-in-failures:{email}"
+
+
+def _record_failed_sign_in(email):
+    key = _failures_key(email)
+    # add() only sets the counter if it isn't there, so the 15 minutes run from the first failure.
+    cache.add(key, 0, timeout=SIGN_IN_LOCKOUT.total_seconds())
+    try:
+        cache.incr(key)
+    except ValueError:
+        pass  # expired between add and incr: this failure starts a fresh count next time
+
+
+def sign_in(email, password):
+    """Check the password and return tokens (SR-F-ACC-06).
+
+    Five wrong passwords for one email lock it for 15 minutes. Unknown emails are counted the same way,
+    so the answers don't reveal who is registered. A user who never entered their sign-up code gets a
+    fresh one and the error "email_not_confirmed", so the app can show the code form.
+
+    The count lives in the cache: it resets if the server restarts, and each server process keeps its own.
+    """
+    if cache.get(_failures_key(email), 0) >= SIGN_IN_MAX_FAILURES:
+        raise BusinessRuleError(
+            "Too many wrong passwords. Try again in 15 minutes, or reset your password.", "sign_in_locked"
+        )
+    user = _user_by_email(email)
+    if user is None:
+        make_password(password)  # take as long as a real check, so timing doesn't reveal which emails exist
+        _record_failed_sign_in(email)
+        raise BusinessRuleError("Email or password is wrong.", "invalid_credentials")
+    if not user.check_password(password):
+        _record_failed_sign_in(email)
+        raise BusinessRuleError("Email or password is wrong.", "invalid_credentials")
+    cache.delete(_failures_key(email))
+    if _pending_confirmation(user):
+        try:
+            _send_email_code(user, EmailCode.Purpose.SIGN_UP)
+        except BusinessRuleError:
+            pass  # a code went out moments ago, or too many this hour: the newest code still works
+        raise BusinessRuleError(f"Confirm your email first. We sent a 6-digit code to {email}.", "email_not_confirmed")
+    if not user.is_active:
+        raise BusinessRuleError("This account is switched off. Contact Kazi Connect support.", "user_inactive")
+    return issue_tokens(user)
+
+
+def request_password_reset(email):
+    """Email a reset code to a confirmed user. Says nothing about whether the address is registered."""
+    user = _user_by_email(email)
+    if user is None or not user.is_active:
+        return
+    try:
+        _send_email_code(user, EmailCode.Purpose.PASSWORD_RESET)
+    except BusinessRuleError as error:
+        logger.info("Password reset code not sent to user %s: %s", user.pk, error.code)
+
+
+def reset_password(email, code, password):
+    """The right code sets the new password, signs out every other device and signs this one in.
+
+    Not wrapped in one transaction: a wrong code must still count as an attempt (see _check_email_code).
+    """
+    user = _user_by_email(email)
+    if user is None or not user.is_active:
+        raise BusinessRuleError("That code is wrong or has expired.", "code_wrong")
+    _check_email_code(user, EmailCode.Purpose.PASSWORD_RESET, code)
+    with transaction.atomic():
+        user.set_password(password)
+        user.save(update_fields=["password"])
+        for token in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=token)
+    cache.delete(_failures_key(email))  # the new password lifts a sign-in lockout
+    return issue_tokens(user)
 
 
 # --- Registration -----------------------------------------------------------
@@ -33,18 +250,17 @@ def phone_verification_enabled():
 
 @transaction.atomic
 def create_account(identity, full_name, phone):
-    """Create the Kazi Connect account for a Supabase user who just signed up (SR-F-ACC-01).
+    """Create the Kazi Connect account for a user who just confirmed their email (SR-F-ACC-01).
 
-    Supabase only gives a session to users who confirmed their email, so the email
-    is verified by the time we get here (requires "Confirm email" to stay on in Supabase).
-    With phone verification switched off, that is enough to activate the account.
+    Only users who entered their emailed code get tokens, so the email is verified by the time
+    we get here. With phone verification switched off, that is enough to activate the account.
     """
     if Account.objects.filter(email=identity.email).exists():
         raise BusinessRuleError("An account with this email already exists.", "email_taken")
     _ensure_phone_is_free(phone)
 
     account = Account.objects.create(
-        supabase_user_id=identity.id,
+        user_id=identity.pk,
         email=identity.email,
         email_verified_at=timezone.now(),
         full_name=full_name.strip(),

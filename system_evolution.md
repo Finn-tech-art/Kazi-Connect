@@ -28,8 +28,9 @@ Features that are simply not built yet (payments, chat, reviews, map search and 
 | [E-04](#e-04-a-client-cannot-withdraw-an-unanswered-booking-request) | A client can't withdraw an unanswered booking request | SR-F-BKG-06, 07(a); SRS Figure 5 | Open |
 | [E-05](#e-05-booking-deadlines-run-from-a-sweep-command-and-on-read) | Booking deadlines run from a sweep command, and on read | SDD D-04; SR-F-BKG-03, 04 | Design change |
 | [E-06](#e-06-booking-table-adjustments) | Booking table: unit price × quantity; one check moved to code | Database design 4.5 | Design change |
-| [E-07](#e-07-supabase-auth-settings-must-be-set-to-match-the-srs) | Supabase Auth settings must be set to match the SRS | SR-F-ACC-02, 05, 06 | Temporary |
+| [E-07](#e-07-supabase-auth-settings-must-be-set-to-match-the-srs) | Supabase Auth settings must be set to match the SRS | SR-F-ACC-02, 05, 06 | Closed by E-09 |
 | [E-08](#e-08-automated-tests-run-on-sqlite) | Automated tests run on SQLite, not PostgreSQL | SDD (PostgreSQL) | Design change |
+| [E-09](#e-09-django-replaces-supabase-auth-for-sign-in) | Django replaces Supabase Auth; the email is confirmed with a 6-digit code | SDD sections 2, 3, 6; SR-F-ACC-02 | Needs approval |
 
 ---
 
@@ -71,7 +72,7 @@ Features that are simply not built yet (payments, chat, reviews, map search and 
 
 - One setting, `PHONE_VERIFICATION_ENABLED` in `backend/.env`, defaults to `False`.
 - While it is off:
-  - An account is **active as soon as it is created**. Supabase only issues a session after the email link is confirmed, so the email is still verified.
+  - An account is **active as soon as it is created**. Django only signs a user in after they enter the code emailed to them (E-09), so the email is still verified.
   - Accounts already waiting for a phone code are activated the next time they load the app.
   - The phone number is stored but marked unverified (`phone_verified: false`).
   - The provider's payout number is **saved as typed**, and that completes checklist step (b), now labelled "Add your M-Pesa payout number".
@@ -194,6 +195,8 @@ Features that are simply not built yet (payments, chat, reviews, map search and 
 1. In the Supabase dashboard, set the email link (OTP) expiry to 24 hours and the password policy to at least 8 characters with letters and digits.
 2. Decide how to meet the lockout rule: Supabase's built-in rate limits plus CAPTCHA, or a check in front of sign-in. Record the choice in the SDD.
 
+**Closed:** 18 December 2026, by E-09. Sign-in moved into Django, so these rules are now our code: the password rule is checked by the API, and 5 wrong passwords lock sign-in for 15 minutes. The 24-hour email link became a 15-minute code, which E-09 records.
+
 ---
 
 ## E-08. Automated tests run on SQLite
@@ -209,6 +212,45 @@ Features that are simply not built yet (payments, chat, reviews, map search and 
 **Risks:** behaviour that only PostgreSQL has isn't tested: row locks (`select_for_update`, used for booking state changes), Row Level Security, and some constraint details. A bug in those areas would pass the tests.
 
 **To close:** when continuous integration is set up, run the tests against a throwaway PostgreSQL database as well. Keep SQLite for quick local runs.
+
+---
+
+## E-09. Django replaces Supabase Auth for sign-in
+
+**Date:** 18 December 2026 · **Status:** Needs approval · **Affects:** SDD section 2 (architecture), section 3 decisions "Identity provider" and "Django Admin staff sign-in", section 6 (security); SR-F-ACC-02
+
+**Baseline:**
+
+- SDD: Supabase Auth owns identity and passwords. The browser signs in with Supabase and Django checks Supabase's tokens. Staff sign in to Django Admin through a Supabase integration that was still undecided.
+- SR-F-ACC-02: the email is confirmed with a link that expires after 24 hours.
+
+**What we built:**
+
+- **Django owns sign-in.** A Django user holds the email (as the username), the password and whether the email is confirmed. `Account` links to it with `user` instead of `supabase_user_id`. Supabase is still the PostgreSQL host; only its Auth service is no longer used.
+- **Passwords** are hashed with Argon2id (SR-NF-SEC). The API enforces SR-F-ACC-05: at least 8 characters, letters and numbers, not common, not too close to the email.
+- **Email confirmation by code.** Sign-up creates an inactive user and emails a 6-digit code. Entering it activates the user and signs them in. Codes are stored hashed, last 15 minutes, allow 5 wrong tries, at most 5 an hour and one a minute, and a new code retires the old one.
+- **Sessions are JWTs** (djangorestframework-simplejwt): a 15-minute access token and a 14-day refresh token. Each refresh token works once (rotation with a blacklist). Sign-out retires it. Changing the password invalidates every token.
+- **Password reset** by emailed code, which also signs out every other device.
+- **Lockout (SR-F-ACC-06):** 5 wrong passwords for one email lock sign-in for 15 minutes. Sign-up, sign-in, codes and reset are also limited to 20 requests a minute per IP address.
+- **Emails** go through Resend's HTTP API (`django-anymail`), not SMTP, because Render's free plan blocks SMTP.
+- **Staff** sign in to Django Admin with Django's own login. The open "Supabase Auth to Django Admin" integration is no longer needed.
+- Accounts created under Supabase Auth were test data and were deleted. Migration `accounts.0003` refuses to run while any remain.
+
+**Why:** Supabase's built-in email sender hit its rate limit during testing, and the project owner wanted one system to own accounts and email. It also settles the Django Admin sign-in question the SDD left open, and puts SR-F-ACC-05 and 06 in code we test (closing E-07).
+
+**Risks:**
+
+- **We own the security of sign-in now.** Password storage, token handling and lockout are our code. The tests cover them, but they have had no outside review.
+- **Tokens are stored in the browser's localStorage,** so a script injected into the page could read them. The app loads no third-party scripts, and the access token only lasts 15 minutes.
+- **The lockout counter is kept in the server's memory cache.** It resets on restart, and each server process counts separately. Moving it to the database or Redis fixes both.
+- **The 20-a-minute IP limit** relies on the client's address as Render reports it.
+- **SR-F-ACC-02 differs:** a 15-minute code instead of a 24-hour link. The user can ask for a new code at any time, so nobody gets stuck.
+
+**To close:**
+
+1. The project group and supervisor approve the change, and SDD sections 2, 3 and 6 are updated.
+2. Decide whether SR-F-ACC-02 becomes "a 6-digit code that expires after 15 minutes".
+3. Before the pilot, move the lockout counter to a shared store.
 
 ---
 

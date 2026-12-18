@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 import environ #Allows django to read our environment variables.
+from datetime import timedelta
 from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
@@ -64,7 +65,9 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'rest_framework_simplejwt.token_blacklist',  # remembers refresh tokens that were signed out or rotated
     'corsheaders',
+    'anymail',  # sends email through Resend's HTTP API
     # Kazi Connect modules (SDD section 4)
     'core',
     'accounts',
@@ -117,6 +120,13 @@ DATABASES = {
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
 
+# SR-NF-SEC: passwords are hashed with Argon2id. PBKDF2 stays listed so any older hash can still be checked
+# (Django re-hashes it with Argon2 at the next sign-in).
+PASSWORD_HASHERS = [
+    'django.contrib.auth.hashers.Argon2PasswordHasher',
+    'django.contrib.auth.hashers.PBKDF2PasswordHasher',
+]
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
@@ -157,20 +167,29 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
-# Supabase Auth - the browser signs in with Supabase and sends us its access token.
-# We verify the token with Supabase's public signing keys (JWKS), so no Supabase secret is needed here.
-SUPABASE_URL = env("SUPABASE_URL").rstrip("/")
-SUPABASE_JWT_ISSUER = f"{SUPABASE_URL}/auth/v1"
-SUPABASE_JWT_AUDIENCE = "authenticated"
-SUPABASE_JWKS_URL = f"{SUPABASE_JWT_ISSUER}/.well-known/jwks.json"
+# Sign-in (system evolution E-09). Django issues the tokens the browser sends as
+# "Authorization: Bearer <access token>". Access tokens are short-lived; the app swaps its refresh
+# token for a new pair, and the old refresh token stops working (rotation + blacklist).
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=14),
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
+    # Tokens carry a hash of the password, so a password reset signs the user out everywhere.
+    'CHECK_REVOKE_TOKEN': True,
+    'AUTH_HEADER_TYPES': ('Bearer',),
+}
 
 REST_FRAMEWORK = {
-    'DEFAULT_AUTHENTICATION_CLASSES': ['accounts.authentication.SupabaseJWTAuthentication'],
+    'DEFAULT_AUTHENTICATION_CLASSES': ['accounts.authentication.AccountJWTAuthentication'],
     # Every endpoint needs a signed-in user unless the view says otherwise (SR-NF-SEC-02).
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    # Applies only to views that set throttle_scope. Counted per user, or per IP address when signed out.
+    'DEFAULT_THROTTLE_CLASSES': ['rest_framework.throttling.ScopedRateThrottle'],
     'DEFAULT_THROTTLE_RATES': {
         'otp': '5/hour',           # SR-F-ACC-03, SR-NF-SEC-08
         'student_email': '5/hour',
+        'auth': '20/minute',       # sign-up, sign-in, codes and password reset: slows password guessing
     },
     'EXCEPTION_HANDLER': 'core.exceptions.api_exception_handler',
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
@@ -185,9 +204,11 @@ CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 # Used to build links in emails, e.g. the student email verification link.
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173").rstrip("/")
 
-# Email - printed to the console in development (SR-F-NTF-01 needs a real SMTP service later).
+# Email - printed to the console in development. In production set EMAIL_BACKEND to
+# anymail.backends.resend.EmailBackend: it uses Resend's HTTP API, because Render's free plan blocks SMTP.
 EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Kazi Connect <no-reply@kaziconnect.local>")
+ANYMAIL = {"RESEND_API_KEY": env("RESEND_API_KEY", default="")}
 
 # SMS - only used for phone verification codes. The console backend prints codes to the runserver terminal.
 SMS_BACKEND = env("SMS_BACKEND", default="accounts.sms.ConsoleSMSBackend")

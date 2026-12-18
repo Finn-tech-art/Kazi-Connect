@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { accessToken } from './auth'
 
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 
@@ -23,13 +23,13 @@ export class ApiError extends Error {
 
 type Options = { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; auth?: boolean }
 
-/** Calls the Django API, sending the Supabase access token so Django knows who is asking. */
+/** Calls the Django API, sending the signed-in user's access token so Django knows who is asking. */
 export async function api<T>(path: string, { method = 'GET', body, auth = true }: Options = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (auth) {
-    // getSession() refreshes the access token first if it has expired.
-    const { data } = await supabase.auth.getSession()
-    if (data.session) headers.Authorization = `Bearer ${data.session.access_token}`
+    // Refreshed first if it is about to expire.
+    const token = await accessToken()
+    if (token) headers.Authorization = `Bearer ${token}`
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
 

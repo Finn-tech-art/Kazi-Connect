@@ -1,3 +1,5 @@
+from django.contrib.auth import get_user_model, password_validation
+from django.core.exceptions import ValidationError
 from rest_framework import serializers
 
 from core.models import PlatformSettings
@@ -13,6 +15,66 @@ class KenyanPhoneField(serializers.CharField):
         if phone is None:
             raise serializers.ValidationError("Enter a Kenyan mobile number like 0712 345 678.")
         return phone
+
+
+class NormalizedEmailField(serializers.EmailField):
+    """Emails are compared in lower case, so Amina@Example.com and amina@example.com are one account."""
+
+    def to_internal_value(self, data):
+        return super().to_internal_value(data).strip().lower()
+
+
+class NewPasswordField(serializers.CharField):
+    """SR-F-ACC-05: at least 8 characters with letters and numbers, plus Django's checks (not too common,
+    not all digits). Checked again against the user's email in `validate`."""
+
+    def __init__(self, **kwargs):
+        super().__init__(max_length=128, trim_whitespace=False, write_only=True, **kwargs)
+
+    def to_internal_value(self, data):
+        password = super().to_internal_value(data)
+        if len(password) < 8 or not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
+            raise serializers.ValidationError("Use at least 8 characters, with both letters and numbers.")
+        return password
+
+
+def _check_password_against_email(attrs):
+    """Django's validators, including "too similar to the email", which needs a user to compare with."""
+    user = get_user_model()(username=attrs["email"], email=attrs["email"])
+    try:
+        password_validation.validate_password(attrs["password"], user)
+    except ValidationError as error:
+        raise serializers.ValidationError({"password": list(error.messages)})
+    return attrs
+
+
+class SignUpSerializer(serializers.Serializer):
+    email = NormalizedEmailField()
+    password = NewPasswordField()
+
+    def validate(self, attrs):
+        return _check_password_against_email(attrs)
+
+
+class SignInSerializer(serializers.Serializer):
+    email = NormalizedEmailField()
+    password = serializers.CharField(max_length=128, trim_whitespace=False, write_only=True)
+
+
+class EmailOnlySerializer(serializers.Serializer):
+    email = NormalizedEmailField()
+
+
+class EmailCodeSerializer(serializers.Serializer):
+    email = NormalizedEmailField()
+    code = serializers.RegexField(r"^\d{6}$", error_messages={"invalid": "Enter the 6-digit code."})
+
+
+class PasswordResetSerializer(EmailCodeSerializer):
+    password = NewPasswordField()
+
+    def validate(self, attrs):
+        return _check_password_against_email(attrs)
 
 
 class AccountCreateSerializer(serializers.Serializer):

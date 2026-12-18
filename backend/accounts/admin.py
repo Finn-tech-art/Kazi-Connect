@@ -1,6 +1,6 @@
 from django.contrib import admin, messages
 
-from .models import Account, Consent, PhoneVerification, ProviderProfile, StudentVerification, UniversityDomain
+from .models import Account, Consent, EmailCode, PhoneVerification, ProviderProfile, StudentVerification, UniversityDomain
 
 
 class ProviderProfileInline(admin.StackedInline):
@@ -14,7 +14,7 @@ class AccountAdmin(admin.ModelAdmin):
     list_display = ["full_name", "email", "phone", "category", "status", "active_mode", "created_at"]
     list_filter = ["status", "category", "active_mode"]
     search_fields = ["full_name", "email", "phone"]
-    readonly_fields = ["supabase_user_id", "email", "email_verified_at", "phone_verified_at", "created_at", "updated_at"]
+    readonly_fields = ["user", "email", "email_verified_at", "phone_verified_at", "created_at", "updated_at"]
     inlines = [ProviderProfileInline]
     actions = ["suspend", "reinstate"]
 
@@ -45,6 +45,22 @@ class StudentVerificationAdmin(admin.ModelAdmin):
 @admin.register(PhoneVerification)
 class PhoneVerificationAdmin(admin.ModelAdmin):
     list_display = ["phone", "purpose", "created_at", "attempts", "verified_at"]
+    exclude = ["code_hash"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(EmailCode)
+class EmailCodeAdmin(admin.ModelAdmin):
+    """For support: shows whether a code was sent and used, never the code itself."""
+
+    list_display = ["user", "purpose", "created_at", "attempts", "used_at"]
+    list_filter = ["purpose"]
+    search_fields = ["user__email"]
     exclude = ["code_hash"]
 
     def has_add_permission(self, request):

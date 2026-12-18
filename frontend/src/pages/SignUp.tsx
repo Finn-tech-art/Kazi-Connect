@@ -1,22 +1,21 @@
 import { useState, type FormEvent } from 'react'
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
-import { Alert, Button, PasswordField, TextField } from '../components/ui'
-import { supabase } from '../lib/supabase'
-
-export type SignUpIntent = 'hire' | 'work'
+import { EmailCodeForm } from '../components/EmailCodeForm'
+import { Alert, Button, PasswordField, TextField, useAction } from '../components/ui'
+import { api } from '../lib/api'
+import { saveSignUpDetails, type SignUpIntent } from '../lib/signupDetails'
 
 export default function SignUp() {
-  const { session } = useAuth()
-  const navigate = useNavigate()
+  const { user } = useAuth()
   const [params] = useSearchParams()
   const [intent, setIntent] = useState<SignUpIntent>(params.get('intent') === 'work' ? 'work' : 'hire')
   const [form, setForm] = useState({ full_name: '', email: '', phone: '', password: '' })
-  const [errors, setErrors] = useState<Record<string, string>>({})
-  const [busy, setBusy] = useState(false)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
   const [sentTo, setSentTo] = useState<string | null>(null)
 
-  if (session) return <Navigate to="/welcome" replace />
+  if (user) return <Navigate to="/welcome" replace />
 
   const update = (field: keyof typeof form) => (event: { target: { value: string } }) =>
     setForm({ ...form, [field]: event.target.value })
@@ -24,36 +23,35 @@ export default function SignUp() {
   async function submit(event: FormEvent) {
     event.preventDefault()
     // SR-F-ACC-05: at least 8 characters with letters and numbers.
+    // Django checks this too; checking here first saves a round trip.
     if (form.password.length < 8 || !/[A-Za-z]/.test(form.password) || !/\d/.test(form.password)) {
-      setErrors({ password: 'Use at least 8 characters, with both letters and numbers.' })
+      setPasswordError('Use at least 8 characters, with both letters and numbers.')
       return
     }
-    setErrors({})
-    setBusy(true)
-    const { data, error } = await supabase.auth.signUp({
-      email: form.email.trim(),
-      password: form.password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/welcome`,
-        // Only used to pre-fill the next step. Django never trusts these values for access decisions.
-        data: { full_name: form.full_name.trim(), phone: form.phone.trim(), intent },
-      },
-    })
-    setBusy(false)
-    if (error) setErrors({ form: error.message })
-    else if (data.session) navigate('/welcome')
-    else setSentTo(form.email.trim())
+    setPasswordError(null)
+    const email = form.email.trim().toLowerCase()
+    const result = await run(() =>
+      api<{ detail: string }>('/auth/sign-up/', { method: 'POST', body: { email, password: form.password }, auth: false }),
+    )
+    if (!result) return
+    saveSignUpDetails({ full_name: form.full_name.trim(), phone: form.phone.trim(), intent })
+    setSentTo(email)
   }
 
+  // A correct code signs the user in, and the check above sends them on to /welcome.
   if (sentTo) {
     return (
       <main className="page narrow">
         <p className="eyebrow">Almost there</p>
-        <h1>Check your email</h1>
+        <h1>Confirm your email</h1>
         <p className="lead">
-          We sent a link to <b>{sentTo}</b>. Open it to confirm your address, then we'll ask for your phone number.
+          We sent a 6-digit code to <b>{sentTo}</b>. Enter it below to finish creating your account.
         </p>
-        <Alert>Can't find it? Check your spam folder. The link expires in 24 hours.</Alert>
+        <EmailCodeForm email={sentTo} />
+        <p className="muted center">
+          Wrong email? <button type="button" className="link-btn" onClick={() => setSentTo(null)}>Go back</button>
+          {' · '}Already have an account? <Link to="/signin">Sign in</Link>
+        </p>
       </main>
     )
   }
@@ -80,17 +78,20 @@ export default function SignUp() {
         </fieldset>
 
         <TextField id="full_name" label="Full name" autoComplete="name" required value={form.full_name} onChange={update('full_name')} />
-        <TextField id="email" label="Email" type="email" autoComplete="email" required value={form.email} onChange={update('email')} />
+        <TextField
+          id="email" label="Email" type="email" autoComplete="email" required
+          value={form.email} onChange={update('email')} error={error?.fields.email}
+        />
         <TextField
           id="phone" label="Phone number (M-Pesa)" type="tel" autoComplete="tel" placeholder="0712 345 678" required
-          value={form.phone} onChange={update('phone')} hint="We'll text you a 6-digit code to confirm it."
+          value={form.phone} onChange={update('phone')} hint="The number you'll pay and get paid with on M-Pesa."
         />
         <PasswordField
           id="password" label="Password" autoComplete="new-password" required
-          value={form.password} onChange={update('password')} error={errors.password}
+          value={form.password} onChange={update('password')} error={passwordError ?? error?.fields.password}
           hint="At least 8 characters, with letters and numbers."
         />
-        {errors.form && <Alert tone="error">{errors.form}</Alert>}
+        {error && !error.fields.email && !error.fields.password && <Alert tone="error">{error.message}</Alert>}
         <Button type="submit" busy={busy}>Create account</Button>
         <p className="muted center">
           Already have an account? <Link to="/signin">Sign in</Link>

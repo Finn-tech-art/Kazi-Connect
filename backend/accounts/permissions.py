@@ -4,7 +4,7 @@ from .models import Account
 
 
 class HasAccount(BasePermission):
-    """Signed in with Supabase and has created a Kazi Connect account."""
+    """Signed in and has created a Kazi Connect account."""
 
     message = "Finish creating your Kazi Connect account first."
 

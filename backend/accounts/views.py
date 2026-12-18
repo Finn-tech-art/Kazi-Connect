@@ -11,9 +11,14 @@ from .serializers import (
     AccountUpdateSerializer,
     CategoryChoiceSerializer,
     CodeSerializer,
+    EmailCodeSerializer,
+    EmailOnlySerializer,
     ModeSerializer,
+    PasswordResetSerializer,
     PhoneSerializer,
     ProviderUpdateSerializer,
+    SignInSerializer,
+    SignUpSerializer,
     StudentEmailSerializer,
     TokenSerializer,
 )
@@ -30,8 +35,70 @@ def validated(serializer_class, request):
     return serializer.validated_data
 
 
+# --- Sign-up and sign-in (system evolution E-09) ----------------------------
+# Token refresh and sign-out are simplejwt's own views, wired up in urls.py.
+
+
+class PublicAuthView(APIView):
+    """Used before anyone is signed in: no token is read, and requests are rate-limited per IP address."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth"
+
+
+class SignUpView(PublicAuthView):
+    """POST email + password: creates the user and emails a 6-digit code."""
+
+    def post(self, request):
+        data = validated(SignUpSerializer, request)
+        services.sign_up(data["email"], data["password"])
+        return Response({"detail": f"We sent a 6-digit code to {data['email']}."}, status=status.HTTP_201_CREATED)
+
+
+class ResendSignUpCodeView(PublicAuthView):
+    def post(self, request):
+        data = validated(EmailOnlySerializer, request)
+        services.resend_sign_up_code(data["email"])
+        return Response({"detail": f"If {data['email']} is waiting for a code, we sent a new one."})
+
+
+class ConfirmEmailView(PublicAuthView):
+    """POST email + code: activates the user and returns {access, refresh}."""
+
+    def post(self, request):
+        data = validated(EmailCodeSerializer, request)
+        return Response(services.confirm_email(data["email"], data["code"]))
+
+
+class SignInView(PublicAuthView):
+    """POST email + password: returns {access, refresh}."""
+
+    def post(self, request):
+        data = validated(SignInSerializer, request)
+        return Response(services.sign_in(data["email"], data["password"]))
+
+
+class PasswordResetRequestView(PublicAuthView):
+    def post(self, request):
+        data = validated(EmailOnlySerializer, request)
+        services.request_password_reset(data["email"])
+        return Response({"detail": f"If {data['email']} has a Kazi Connect account, we sent it a reset code."})
+
+
+class PasswordResetConfirmView(PublicAuthView):
+    """POST email + code + new password: returns {access, refresh}. Every other device is signed out."""
+
+    def post(self, request):
+        data = validated(PasswordResetSerializer, request)
+        return Response(services.reset_password(data["email"], data["code"], data["password"]))
+
+
+# --- The signed-in user's account -------------------------------------------
+
+
 class MeView(APIView):
-    """GET the signed-in user's account, POST to create it after Supabase sign-up, PATCH to edit it."""
+    """GET the signed-in user's account, POST to create it after confirming the email, PATCH to edit it."""
 
     permission_classes = [IsAuthenticated]
 

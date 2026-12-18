@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
@@ -23,16 +24,17 @@ class AccountMode(models.TextChoices):
 class Account(models.Model):
     """A Kazi Connect user (the SRS "User" entity).
 
-    Supabase Auth owns the password and sign-in. This row holds everything the
-    marketplace needs, linked to the Supabase user by `supabase_user_id`.
-    Staff accounts are separate: they are Django admin users (BRU-18).
+    The linked Django `user` holds the email, the password and whether the email is
+    confirmed (`user.is_active`). This row holds everything the marketplace needs.
+    It is created after the email is confirmed, so a user may exist without one.
+    Staff are Django users with no Account (BRU-18).
     """
 
     Category = AccountCategory
     Status = AccountStatus
     Mode = AccountMode
 
-    supabase_user_id = models.UUIDField(unique=True, editable=False)
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="kazi_account")
     full_name = models.CharField(max_length=120)
     email = models.EmailField(unique=True)
     email_verified_at = models.DateTimeField(null=True, blank=True)
@@ -139,6 +141,33 @@ class PhoneVerification(models.Model):
 
     def __str__(self):
         return f"{self.get_purpose_display()} code for {self.phone}"
+
+
+class EmailCode(models.Model):
+    """A 6-digit code emailed to confirm a new sign-up or to reset a password.
+
+    Only the newest unused code for a user and purpose is checked, so sending a new code
+    retires the old one.
+    """
+
+    class Purpose(models.TextChoices):
+        SIGN_UP = "sign_up", "Confirm sign-up"
+        PASSWORD_RESET = "password_reset", "Reset password"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="email_codes")
+    purpose = models.CharField(max_length=20, choices=Purpose.choices)
+    code_hash = models.CharField(max_length=64)  # never store the code itself
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "purpose", "created_at"], name="emailcode_user_purpose_idx")]
+        constraints = [models.CheckConstraint(condition=Q(purpose__in=["sign_up", "password_reset"]), name="emailcode_purpose_valid")]
+
+    def __str__(self):
+        return f"{self.get_purpose_display()} code for {self.user}"
 
 
 class UniversityDomain(models.Model):

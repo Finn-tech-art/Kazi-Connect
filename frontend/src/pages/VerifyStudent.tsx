@@ -11,7 +11,7 @@ import { api } from '../lib/api'
 export default function VerifyStudent() {
   const [params] = useSearchParams()
   const token = params.get('token') ?? ''
-  const { session, refreshAccount } = useAuth()
+  const { user, refreshAccount } = useAuth()
   const [done, setDone] = useState<string | null>(null)
   const { busy, error, run } = useAction()
 
@@ -19,7 +19,7 @@ export default function VerifyStudent() {
     const result = await run(() => api<{ detail: string }>('/student-verification/confirm/', { method: 'POST', body: { token }, auth: false }))
     if (!result) return
     setDone(result.detail)
-    if (session) await refreshAccount()
+    if (user) await refreshAccount()
   }
 
   return (
@@ -28,7 +28,7 @@ export default function VerifyStudent() {
       {done ? (
         <>
           <Alert tone="success">{done}</Alert>
-          <Link className="btn btn-primary" to={session ? '/become-provider' : '/signin'}>{session ? 'Continue' : 'Sign in'}</Link>
+          <Link className="btn btn-primary" to={user ? '/become-provider' : '/signin'}>{user ? 'Continue' : 'Sign in'}</Link>
         </>
       ) : !token ? (
         <Alert tone="error">This link is missing its code. Open the link from your email again.</Alert>

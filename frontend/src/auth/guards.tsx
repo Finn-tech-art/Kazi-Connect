@@ -3,21 +3,21 @@ import { Navigate, useLocation } from 'react-router-dom'
 import { Alert, Spinner } from '../components/ui'
 import { useAuth } from './AuthProvider'
 
-/** Signed in with Supabase. The account may not exist yet. */
+/** Signed in with a confirmed email. The account may not exist yet. */
 export function RequireSession({ children }: { children: ReactNode }) {
-  const { loading, session } = useAuth()
+  const { loading, user } = useAuth()
   const location = useLocation()
   if (loading) return <Spinner />
-  if (!session) return <Navigate to="/signin" replace state={{ from: location.pathname + location.search }} />
+  if (!user) return <Navigate to="/signin" replace state={{ from: location.pathname + location.search }} />
   return children
 }
 
 /** Has an Active Kazi Connect account: email and phone verified (BR-F-02). */
 export function RequireActiveAccount({ children }: { children: ReactNode }) {
-  const { loading, session, account } = useAuth()
+  const { loading, user, account } = useAuth()
   const location = useLocation()
   if (loading) return <Spinner />
-  if (!session) return <Navigate to="/signin" replace state={{ from: location.pathname + location.search }} />
+  if (!user) return <Navigate to="/signin" replace state={{ from: location.pathname + location.search }} />
   if (!account || account.status === 'pending_verification') return <Navigate to="/welcome" replace />
   if (account.status !== 'active') {
     return (

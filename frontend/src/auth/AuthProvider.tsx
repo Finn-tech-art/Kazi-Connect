@@ -1,73 +1,74 @@
-import type { Session } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { api, ApiError } from '../lib/api'
-import { supabase } from '../lib/supabase'
+import { currentUser, refreshToken, setTokens, subscribe, type SignedInUser, type Tokens } from '../lib/auth'
 import type { Account } from '../lib/types'
 
 type AuthState = {
-  /** True until we know both the Supabase session and the Kazi Connect account. */
+  /** True until we know whether someone is signed in and, if so, their Kazi Connect account. */
   loading: boolean
-  session: Session | null
-  /** Null when signed out, or signed in with Supabase but no Kazi Connect account yet. */
+  /** Who is signed in (from the access token). Null when signed out. */
+  user: SignedInUser | null
+  /** Null when signed out, or signed in but the welcome page hasn't created the account yet. */
   account: Account | null
   setAccount: (account: Account | null) => void
   refreshAccount: () => Promise<void>
+  /** Store the tokens returned by sign-in, email confirmation or password reset. */
+  signIn: (tokens: Tokens) => void
   signOut: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null)
-  const [sessionLoaded, setSessionLoaded] = useState(false)
+  const [user, setUser] = useState<SignedInUser | null>(currentUser)
   const [account, setAccount] = useState<Account | null>(null)
-  const [accountLoaded, setAccountLoaded] = useState(false)
+  // Whose account has been loaded: a user id, null for "signed out", undefined before the first check.
+  // Comparing it with the current user keeps `loading` true in the moment between sign-in and the account arriving.
+  const [loadedFor, setLoadedFor] = useState<number | null | undefined>(undefined)
 
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session)
-      setSessionLoaded(true)
-    })
-    // Supabase warns against calling its other methods inside this callback, so it only stores the session.
-    const { data } = supabase.auth.onAuthStateChange((_event, newSession) => setSession(newSession))
-    return () => data.subscription.unsubscribe()
-  }, [])
+  // Follow sign-in and sign-out, including from other tabs and when a refresh fails.
+  useEffect(() => subscribe(() => setUser(currentUser())), [])
 
   const refreshAccount = useCallback(async () => {
     try {
       setAccount(await api<Account>('/me/'))
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) setAccount(null)
+      else if (error instanceof ApiError && error.status === 401) setTokens(null) // the token was refused: sign in again
       else throw error
-    } finally {
-      setAccountLoaded(true)
     }
   }, [])
 
   // Load the account whenever a different user signs in.
-  const userId = session?.user.id
+  const userId = user?.id
   useEffect(() => {
-    if (!sessionLoaded) return
     if (!userId) {
       setAccount(null)
-      setAccountLoaded(true)
+      setLoadedFor(null)
       return
     }
-    setAccountLoaded(false)
-    refreshAccount().catch(() => setAccountLoaded(true))
-  }, [userId, sessionLoaded, refreshAccount])
+    refreshAccount()
+      .catch(() => undefined) // e.g. offline: pages show their own errors when they call the API
+      .finally(() => setLoadedFor(userId))
+  }, [userId, refreshAccount])
+
+  const signIn = useCallback((tokens: Tokens) => setTokens(tokens), [])
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut()
+    const refresh = refreshToken()
+    setTokens(null)
     setAccount(null)
+    // Tell Django to retire the refresh token. If this fails the token still expires on its own.
+    if (refresh) await api('/auth/sign-out/', { method: 'POST', body: { refresh }, auth: false }).catch(() => undefined)
   }, [])
 
   const value: AuthState = {
-    loading: !sessionLoaded || !accountLoaded,
-    session,
+    loading: user ? loadedFor !== user.id : loadedFor === undefined,
+    user,
     account,
     setAccount,
     refreshAccount,
+    signIn,
     signOut,
   }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

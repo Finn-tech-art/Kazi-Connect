@@ -27,7 +27,7 @@ class BookingTests(KaziAPITestCase):
         self.client_account = self.create_account(email="amina@example.com", phone="+254722222222")
 
     def act_as(self, account):
-        self.sign_in(sub=account.supabase_user_id, email=account.email)
+        self.sign_in(email=account.email)
 
     def request_data(self, **overrides):
         return {

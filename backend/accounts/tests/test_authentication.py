@@ -1,10 +1,17 @@
-from cryptography.hazmat.primitives.asymmetric import ec
+from datetime import timedelta
 
-from core.testing import KaziAPITestCase, make_token
+import jwt
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+
+from core.testing import KaziAPITestCase
 
 
-class SupabaseTokenTests(KaziAPITestCase):
+class AccessTokenTests(KaziAPITestCase):
     url = "/api/me/"
+
+    def use(self, token):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        return self.client.get(self.url)
 
     def test_no_token_is_rejected_with_401(self):
         self.assertEqual(self.client.get(self.url).status_code, 401)
@@ -16,19 +23,25 @@ class SupabaseTokenTests(KaziAPITestCase):
         self.assertEqual(response.data["code"], "no_account")
 
     def test_expired_token_is_rejected(self):
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(exp=1)}")
-        self.assertEqual(self.client.get(self.url).status_code, 401)
+        token = AccessToken.for_user(self.sign_in())
+        token.set_exp(lifetime=-timedelta(seconds=1))
+        self.assertEqual(self.use(token).status_code, 401)
 
     def test_token_signed_with_another_key_is_rejected(self):
-        forged = make_token(key=ec.generate_private_key(ec.SECP256R1()))
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {forged}")
+        payload = AccessToken.for_user(self.sign_in()).payload
+        self.assertEqual(self.use(jwt.encode(payload, "not-our-secret", algorithm="HS256")).status_code, 401)
+
+    def test_refresh_token_cannot_be_used_as_an_access_token(self):
+        self.assertEqual(self.use(RefreshToken.for_user(self.sign_in())).status_code, 401)
+
+    def test_switched_off_user_is_rejected(self):
+        user = self.sign_in()
+        user.is_active = False
+        user.save()
         self.assertEqual(self.client.get(self.url).status_code, 401)
 
-    def test_wrong_audience_or_issuer_is_rejected(self):
-        for overrides in ({"aud": "anon"}, {"iss": "https://evil.example.com/auth/v1"}):
-            self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(**overrides)}")
-            self.assertEqual(self.client.get(self.url).status_code, 401, overrides)
-
-    def test_anonymous_supabase_sessions_are_rejected(self):
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(is_anonymous=True)}")
+    def test_changing_the_password_invalidates_existing_tokens(self):
+        user = self.sign_in()
+        user.set_password("new-pass-2026")
+        user.save()
         self.assertEqual(self.client.get(self.url).status_code, 401)

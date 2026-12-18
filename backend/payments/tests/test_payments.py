@@ -53,7 +53,7 @@ class PaymentTestCase(KaziAPITestCase):
         )
 
     def act_as(self, account):
-        self.sign_in(sub=account.supabase_user_id, email=account.email)
+        self.sign_in(email=account.email)
 
     def pay(self, **data):
         self.act_as(self.client_account)
