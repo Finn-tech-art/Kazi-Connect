@@ -37,6 +37,8 @@ DARAJA_CONSUMER_SECRET = env("DARAJA_CONSUMER_SECRET")
 DARAJA_PASSKEY = env("DARAJA_PASSKEY")
 DARAJA_SHORTCODE = env("DARAJA_SHORTCODE")
 DARAJA_CALLBACK_URL = env("DARAJA_CALLBACK_URL")
+# CustomerPayBillOnline for a Paybill number, CustomerBuyGoodsOnline for a Till. Not secret, so it has a default.
+DARAJA_TRANSACTION_TYPE = env("DARAJA_TRANSACTION_TYPE", default="CustomerPayBillOnline")
 
 _DARAJA_BASE_URLS = {
     "sandbox": "https://sandbox.safaricom.co.ke",
@@ -69,6 +71,7 @@ INSTALLED_APPS = [
     'listings',
     'jobs',
     'bookings',
+    'payments',
 ]
 
 MIDDLEWARE = [
