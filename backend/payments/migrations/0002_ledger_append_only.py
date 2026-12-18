@@ -18,12 +18,14 @@ drop trigger if exists ledger_append_only on payments_ledgerentry;
 
 def add_trigger(apps, schema_editor):
     if schema_editor.connection.vendor == "postgresql":  # triggers are written in PostgreSQL's dialect
-        schema_editor.execute(CREATE)
+        # params=None sends the SQL as written. With the default, Django runs it through psycopg's
+        # placeholder step, which rejects the PL/pgSQL '%' in the raise message.
+        schema_editor.execute(CREATE, params=None)
 
 
 def drop_trigger(apps, schema_editor):
     if schema_editor.connection.vendor == "postgresql":
-        schema_editor.execute(DROP)
+        schema_editor.execute(DROP, params=None)
 
 
 class Migration(migrations.Migration):
