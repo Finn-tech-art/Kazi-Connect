@@ -17,7 +17,7 @@ def reply(status=200, body=None):
 @override_settings(
     DARAJA_BASE_URL="https://sandbox.example", DARAJA_CONSUMER_KEY="key", DARAJA_CONSUMER_SECRET="secret",
     DARAJA_SHORTCODE="174379", DARAJA_PASSKEY="pass", DARAJA_CALLBACK_URL="https://x.test/cb/",
-    DARAJA_TRANSACTION_TYPE="CustomerPayBillOnline",
+    DARAJA_TILL_NUMBER="",
 )
 class DarajaClientTests(SimpleTestCase):
     def setUp(self):
@@ -77,3 +77,24 @@ class DarajaClientTests(SimpleTestCase):
         ]
         self.assertEqual(daraja.stk_push("+254712345678", 800, "KZ-204317")["CheckoutRequestID"], "ws_CO_2")
         self.assertEqual(post.call_count, 2)
+
+    @mock.patch("payments.daraja.requests.post")
+    @mock.patch("payments.daraja.get_access_token", return_value="tok")
+    def test_paybill_pays_the_shortcode_itself(self, _token, post):
+        post.return_value = reply(body={"ResponseCode": "0", "CheckoutRequestID": "ws_CO_3"})
+        daraja.stk_push("+254712345678", 800, "KZ-204317")
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(body["TransactionType"], "CustomerPayBillOnline")
+        self.assertEqual((body["BusinessShortCode"], body["PartyB"]), ("174379", "174379"))
+
+    @override_settings(DARAJA_SHORTCODE="5000123", DARAJA_TILL_NUMBER="8800456")
+    @mock.patch("payments.daraja.requests.post")
+    @mock.patch("payments.daraja.get_access_token", return_value="tok")
+    def test_till_signs_with_the_store_number_and_pays_the_till(self, _token, post):
+        post.return_value = reply(body={"ResponseCode": "0", "CheckoutRequestID": "ws_CO_4"})
+        daraja.stk_push("+254712345678", 800, "KZ-204317")
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(body["TransactionType"], "CustomerBuyGoodsOnline")
+        self.assertEqual((body["BusinessShortCode"], body["PartyB"]), ("5000123", "8800456"))
+        expected = base64.b64encode(f"5000123pass{body['Timestamp']}".encode()).decode()
+        self.assertEqual(body["Password"], expected)

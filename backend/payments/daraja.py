@@ -83,8 +83,28 @@ def _post(path, body):
     return data
 
 
+PAYBILL = "CustomerPayBillOnline"
+BUY_GOODS = "CustomerBuyGoodsOnline"
+
+
+def receiving_party():
+    """(TransactionType, PartyB): where the customer's money goes.
+
+    A Paybill is a single number: the money goes to DARAJA_SHORTCODE itself.
+    A Buy Goods till has two: DARAJA_SHORTCODE is the till's store number (Daraja signs and
+    bills against it), and the money goes to DARAJA_TILL_NUMBER, the number customers see.
+    """
+    till = settings.DARAJA_TILL_NUMBER
+    if till:
+        return BUY_GOODS, till
+    return PAYBILL, settings.DARAJA_SHORTCODE
+
+
 def stk_password(timestamp):
-    """Base64 of shortcode + passkey + timestamp, as the STK Push API requires."""
+    """Base64 of shortcode + passkey + timestamp, as the STK Push API requires.
+
+    For a till the shortcode here is the store number, not the till number.
+    """
     raw = f"{settings.DARAJA_SHORTCODE}{settings.DARAJA_PASSKEY}{timestamp}"
     return base64.b64encode(raw.encode()).decode()
 
@@ -102,14 +122,15 @@ def stk_push(phone, amount_kes, account_reference, description="Kazi Connect"):
     """
     timestamp = timezone.now().astimezone(NAIROBI).strftime("%Y%m%d%H%M%S")
     msisdn = daraja_phone(phone)
+    transaction_type, party_b = receiving_party()
     data = _post("/mpesa/stkpush/v1/processrequest", {
         "BusinessShortCode": settings.DARAJA_SHORTCODE,
         "Password": stk_password(timestamp),
         "Timestamp": timestamp,
-        "TransactionType": settings.DARAJA_TRANSACTION_TYPE,
+        "TransactionType": transaction_type,
         "Amount": amount_kes,
         "PartyA": msisdn,
-        "PartyB": settings.DARAJA_SHORTCODE,
+        "PartyB": party_b,
         "PhoneNumber": msisdn,
         "CallBackURL": settings.DARAJA_CALLBACK_URL,
         "AccountReference": account_reference[:12],
