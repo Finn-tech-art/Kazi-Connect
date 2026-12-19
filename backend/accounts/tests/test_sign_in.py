@@ -51,6 +51,15 @@ class SignUpTests(AuthFlowTestCase):
         self.assertEqual(mail.outbox[0].to, ["amina@example.com"])
         self.assertNotEqual(EmailCode.objects.get().code_hash, self.last_code())  # only the hash is stored
 
+    def test_the_code_email_is_branded_html_with_a_plain_text_version(self):
+        self.sign_up()
+        message = mail.outbox[0]
+        html, mime = message.alternatives[0]
+        self.assertEqual(mime, "text/html")
+        self.assertIn(self.last_code(), html)
+        self.assertIn("/email/kazi-mark.png", html)
+        self.assertNotIn("<", message.body)  # the text version has no HTML in it
+
     def test_weak_passwords_are_refused(self):
         for password in ["short1", "lettersonly", "12345678901", "amina@example.com1"]:
             response = self.sign_up(password=password)

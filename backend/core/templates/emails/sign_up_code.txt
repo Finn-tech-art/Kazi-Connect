@@ -1,0 +1,12 @@
+{% autoescape off %}
+Welcome to Kazi Connect
+
+Your code is {{ code }}
+
+Enter it on the sign-up page to confirm {{ email }}. It expires in 15 minutes and works once. Asking for a new code cancels this one.
+
+Didn't sign up? Ignore this email. Nobody can use the account without this code.
+
+Kazi Connect never asks for your password or a code by phone, SMS or WhatsApp.
+{{ site_url }}
+{% endautoescape %}

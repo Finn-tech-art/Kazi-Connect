@@ -1,0 +1,12 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<p style="margin:0 0 16px; font-size:16px; line-height:24px; color:#4a4d55;">
+  Welcome to Kazi Connect. Enter this code on the sign-up page to confirm <b style="color:#121214;">{{ email }}</b>.
+</p>
+{% include "emails/_code.html" %}
+<p style="margin:0 0 6px; font-size:14px; line-height:21px; color:#4a4d55;">It expires in 15 minutes and works once. Asking for a new code cancels this one.</p>
+<p style="margin:0; font-size:14px; line-height:21px; color:#4a4d55;">Next, we'll ask for your name and M-Pesa number, and you can start booking or offering services.</p>
+{% endblock %}
+{% block footer_note %}
+<p style="margin:0 0 6px;">Didn't sign up? Ignore this email. Nobody can use the account without this code.</p>
+{% endblock %}

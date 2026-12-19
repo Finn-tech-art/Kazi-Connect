@@ -13,13 +13,13 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import update_last_login
 from django.core.cache import cache
-from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from core.emails import send_branded_email
 from core.exceptions import BusinessRuleError
 
 from .models import Account, Consent, EmailCode, PhoneVerification, ProviderProfile, StudentVerification, UniversityDomain
@@ -64,16 +64,11 @@ def _hash_email_code(user, purpose, code):
     return salted_hmac("kazi.email-code", f"{user.pk}:{purpose}:{code}").hexdigest()
 
 
+# Per purpose: template (core/templates/emails/), subject, eyebrow, heading.
 _EMAILS = {
-    EmailCode.Purpose.SIGN_UP: (
-        "Your Kazi Connect code",
-        "Your Kazi Connect code is {code}.\n\nEnter it to confirm your email. It expires in 15 minutes.\n\n"
-        "If you didn't create a Kazi Connect account, ignore this email.",
-    ),
+    EmailCode.Purpose.SIGN_UP: ("sign_up_code", "Confirm your email for Kazi Connect", "Almost there", "Confirm your email"),
     EmailCode.Purpose.PASSWORD_RESET: (
-        "Reset your Kazi Connect password",
-        "Your Kazi Connect password reset code is {code}.\n\nIt expires in 15 minutes. Never share it.\n\n"
-        "If you didn't ask to reset your password, ignore this email: your password hasn't changed.",
+        "password_reset_code", "Reset your Kazi Connect password", "Password reset", "Reset your password",
     ),
 }
 
@@ -91,8 +86,12 @@ def _send_email_code(user, purpose):
     EmailCode.objects.create(
         user=user, purpose=purpose, code_hash=_hash_email_code(user, purpose, code), expires_at=now + EMAIL_CODE_LIFETIME,
     )
-    subject, body = _EMAILS[purpose]
-    send_mail(subject, body.format(code=code), None, [user.email])
+    template, subject, eyebrow, heading = _EMAILS[purpose]
+    send_branded_email(
+        user.email, subject, template,
+        {"code": code, "email": user.email, "eyebrow": eyebrow, "heading": heading},
+        preheader=f"Your code is {code}. It expires in 15 minutes.",
+    )
 
 
 def _check_email_code(user, purpose, code):
@@ -430,14 +429,16 @@ def request_student_verification(account, student_email):
     verification.save()
 
     link = f"{settings.FRONTEND_URL}/verify-student?token={token}"
-    send_mail(
-        subject="Confirm your student email for Kazi Connect",
-        message=(
-            f"Hi {account.full_name},\n\nConfirm {student_email} to get the Student category on Kazi Connect:\n{link}\n\n"
-            "The link works once and expires in 24 hours. If you didn't ask for this, ignore this email."
-        ),
-        from_email=None,
-        recipient_list=[student_email],
+    send_branded_email(
+        student_email, "Confirm your student email for Kazi Connect", "student_link",
+        {
+            "first_name": account.full_name.split()[0],
+            "student_email": student_email,
+            "link": link,
+            "eyebrow": "Student rate",
+            "heading": "Confirm your student email",
+        },
+        preheader="Confirm it to get the lower Student commission for 12 months.",
     )
     return verification
 

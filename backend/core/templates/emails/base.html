@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
+  <title>{{ subject }}</title>
+</head>
+{% comment %}
+  Brand colours from frontend/src/styles.css:
+  canvas #fafaf7, surface #ffffff, border #e6e3dc, text #121214, secondary #4a4d55, muted #6b6e76,
+  accent #f7a600 (fills), accent-ink #9a5800 (accent as text), accent-subtle #fff3d4.
+  Email apps ignore <style> blocks and web fonts unreliably, so every style is inline and
+  IBM Plex Sans falls back to the system font.
+{% endcomment %}
+<body style="margin:0; padding:0; background-color:#fafaf7; -webkit-text-size-adjust:100%;">
+  {% if preheader %}
+  <div style="display:none; max-height:0; overflow:hidden; mso-hide:all; font-size:1px; line-height:1px; color:#fafaf7; opacity:0;">
+    {{ preheader }}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;
+  </div>
+  {% endif %}
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fafaf7;">
+    <tr>
+      <td align="center" style="padding:32px 16px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
+
+          <!-- Logo -->
+          <tr>
+            <td style="padding:0 4px 20px;">
+              <a href="{{ site_url }}" style="text-decoration:none;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td style="padding-right:8px; vertical-align:middle;">
+                      <img src="{{ logo_url }}" width="32" height="32" alt="" style="display:block; border:0; width:32px; height:32px;">
+                    </td>
+                    <td style="vertical-align:middle; font-family:'IBM Plex Sans', -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:20px; font-weight:600; color:#121214; letter-spacing:-0.2px;">
+                      kazi <span style="color:#9a5800;">connect</span>
+                    </td>
+                  </tr>
+                </table>
+              </a>
+            </td>
+          </tr>
+
+          <!-- Card -->
+          <tr>
+            <td style="background-color:#ffffff; border:1px solid #e6e3dc; border-radius:18px; overflow:hidden;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr><td style="height:4px; line-height:4px; font-size:4px; background-color:#f7a600;">&nbsp;</td></tr>
+                <tr>
+                  <td style="padding:32px 32px 28px; font-family:'IBM Plex Sans', -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#121214;">
+                    {% if eyebrow %}
+                    <p style="margin:0 0 8px; font-size:12px; font-weight:600; letter-spacing:1px; text-transform:uppercase; color:#9a5800;">{{ eyebrow }}</p>
+                    {% endif %}
+                    <h1 style="margin:0 0 12px; font-size:24px; line-height:32px; font-weight:600; color:#121214;">{{ heading }}</h1>
+                    {% block content %}{% endblock %}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding:24px 4px 0; font-family:'IBM Plex Sans', -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:12px; line-height:18px; color:#6b6e76;">
+              {% block footer_note %}{% endblock %}
+              <p style="margin:0 0 6px;">Kazi Connect never asks for your password or a code by phone, SMS or WhatsApp.</p>
+              <p style="margin:0;">
+                <a href="{{ site_url }}" style="color:#6b6e76; text-decoration:underline;">kaziconnect.cc</a>
+                &nbsp;&middot;&nbsp; Trusted services for MMU students and their neighbours, paid with M-Pesa.
+              </p>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

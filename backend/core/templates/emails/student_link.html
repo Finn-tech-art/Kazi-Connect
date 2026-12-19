@@ -1,0 +1,21 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<p style="margin:0 0 20px; font-size:16px; line-height:24px; color:#4a4d55;">
+  Hi {{ first_name }}, confirm <b style="color:#121214;">{{ student_email }}</b> to put your Kazi Connect account in the
+  Student category for 12 months. Students pay a lower commission.
+</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;">
+  <tr>
+    <td style="background-color:#f7a600; border-radius:999px;">
+      <a href="{{ link }}" style="display:inline-block; padding:12px 24px; font-family:'IBM Plex Sans', -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size:15px; font-weight:600; color:#121214; text-decoration:none; border-radius:999px;">Confirm student email</a>
+    </td>
+  </tr>
+</table>
+<p style="margin:0 0 6px; font-size:14px; line-height:21px; color:#4a4d55;">The link works once and expires in 24 hours.</p>
+<p style="margin:0; font-size:13px; line-height:20px; color:#6b6e76;">
+  Button not working? Paste this into your browser:<br><a href="{{ link }}" style="color:#9a5800; word-break:break-all;">{{ link }}</a>
+</p>
+{% endblock %}
+{% block footer_note %}
+<p style="margin:0 0 6px;">Didn't ask for this? Ignore this email: nothing changes unless the link is opened and confirmed.</p>
+{% endblock %}

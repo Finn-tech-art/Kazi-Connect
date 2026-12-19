@@ -1,0 +1,13 @@
+{% autoescape off %}
+Confirm your student email
+
+Hi {{ first_name }}, confirm {{ student_email }} to put your Kazi Connect account in the Student category for 12 months. Students pay a lower commission.
+
+Open this link to confirm:
+{{ link }}
+
+The link works once and expires in 24 hours. Didn't ask for this? Ignore this email: nothing changes unless the link is opened and confirmed.
+
+Kazi Connect never asks for your password or a code by phone, SMS or WhatsApp.
+{{ site_url }}
+{% endautoescape %}
